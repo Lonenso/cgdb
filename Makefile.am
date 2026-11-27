@@ -5,6 +5,7 @@ ACLOCAL_AMFLAGS = -I config
 AUTOMAKE_OPTIONS = -Wportability foreign
 SUBDIRS=lib cgdb testsuite
 DIST_SUBDIRS=lib cgdb testsuite
+EXTRA_DIST = packages/msys2/private-dlls.py packages/msys2/README.md
 
 if WANT_DOCS
 SUBDIRS += doc

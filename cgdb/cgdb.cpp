@@ -59,6 +59,10 @@
 #endif
 
 #include <string>
+#ifdef HAVE_MSYS_CONSOLE_HOST
+#include <limits.h>
+#include <sys/cygwin.h>
+#endif
 
 #define __STDC_FORMAT_MACROS
 #include <inttypes.h>
@@ -1078,9 +1082,64 @@ static void cgdb_start_logging()
     clog_set_fmt(CLOG_CGDB_ID, CGDB_CLOG_FORMAT);
 }
 
+#ifdef HAVE_MSYS_CONSOLE_HOST
+/* A portable MSYS installation keeps its debugger beside CGDB and its data
+ * under ../share. Explicit debugger/data settings still take precedence. */
+static void set_installation_defaults(void)
+{
+    char executable[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    if (length < 0 || length >= (ssize_t)sizeof(executable) - 1)
+        return;
+    executable[length] = 0;
+    char *slash = strrchr(executable, '/');
+    if (!slash)
+        return;
+    *slash = 0;
+    const std::string bindir(executable);
+
+    std::string debugger = bindir + "/gdb.exe";
+    if (!debugger_path && access(debugger.c_str(), X_OK) == 0) {
+        // The native console helper must receive a Windows path even when
+        // the user disables MSYS automatic argument conversion.
+        ssize_t size = cygwin_conv_path(CCP_POSIX_TO_WIN_A,
+                debugger.c_str(), NULL, 0);
+        if (size > 0) {
+            char *native = (char *)cgdb_malloc(size);
+            if (cygwin_conv_path(CCP_POSIX_TO_WIN_A,
+                    debugger.c_str(), native, size) == 0)
+                debugger_path = native;
+            else
+                free(native);
+        }
+    }
+
+    const char *data_dir = getenv("CGDB_DATA_DIR");
+    std::string data = bindir + "/../share/cgdb";
+    if ((!data_dir || !*data_dir) &&
+            fs_verify_file_exists(data + "/cgdb.txt"))
+        setenv("CGDB_DATA_DIR", data.c_str(), 1);
+
+    std::string terminfo = bindir + "/../share/terminfo";
+    struct stat st;
+    if (stat(terminfo.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+        // Keep TERMINFO and existing search directories ahead of our fallback.
+        // POSIX paths avoid drive-letter colons in this MSYS ncurses list.
+        const char *dirs = getenv("TERMINFO_DIRS");
+        std::string search = dirs && *dirs ? std::string(dirs) + ":" : "";
+        search += terminfo + ":"; // Empty entry retains system defaults.
+        setenv("TERMINFO_DIRS", search.c_str(), 1);
+    }
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     parse_long_options(&argc, &argv);
+
+#ifdef HAVE_MSYS_CONSOLE_HOST
+    set_installation_defaults();
+#endif
 
     // Create the home directory and the log directory
     if (init_home_dir() == -1) {

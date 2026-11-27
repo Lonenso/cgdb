@@ -1,0 +1,86 @@
+# Run against an installed MSYS bundle, with cgdb.exe and gdb.exe in bin/.
+# Optional CGDB_TEST_TERM names a test entry installed ONLY in share/terminfo.
+# The caller can also use a copy without adjacent gdb.exe and put GDB in PATH
+# to exercise the fallback. Keep its DLLs and Python data beside that GDB.
+set timeout 15
+set cgdb [file normalize [lindex $argv 0]]
+foreach name {CGDB_DATA_DIR TERMINFO TERMINFO_DIRS PYTHONHOME PYTHONPATH} {
+    unset -nocomplain env($name)
+}
+if {[info exists env(CGDB_TEST_TERM)]} {
+    set env(TERM) $env(CGDB_TEST_TERM)
+}
+
+proc need {pattern} {
+    expect {
+        -re $pattern {}
+        timeout {error "waiting for $pattern"}
+        eof {error "unexpected EOF waiting for $pattern"}
+    }
+}
+proc quit_cgdb {} {
+    send ":quit\r"
+    expect {
+        eof {}
+        timeout {error "CGDB did not exit"}
+    }
+    set result [wait]
+    if {[lindex $result 3] != 0} {error "CGDB exit: $result"}
+}
+
+set channel [file tempfile work]
+close $channel
+file delete $work
+file mkdir $work
+cd $work
+set env(CGDB_DIR) [file join $work config]
+
+# No wrapper, explicit debugger path, data-directory argument or resource env.
+# Repeat with automatic MSYS path conversion completely disabled.
+set saved_conversion [array get env MSYS2_ARG_CONV_EXCL]
+foreach conversion {{} *} {
+    unset -nocomplain env(MSYS2_ARG_CONV_EXCL)
+    if {$conversion ne ""} {set env(MSYS2_ARG_CONV_EXCL) $conversion}
+    spawn $cgdb -nx -q
+    need {\(gdb\)}
+    send "python print('RELOCATE_' + str(6*7))\r"
+    need {RELOCATE_42}
+    after 300
+    send "\033"
+    after 100
+    send ":help\r"
+    need {Summary of }
+    quit_cgdb
+    puts "PASS: direct executable lookup with MSYS2_ARG_CONV_EXCL=$conversion"
+}
+unset -nocomplain env(MSYS2_ARG_CONV_EXCL)
+array set env $saved_conversion
+
+# An explicitly configured help directory wins over the installed one.
+set env(CGDB_DATA_DIR) [file join $work help]
+file mkdir $env(CGDB_DATA_DIR)
+set channel [open [file join $env(CGDB_DATA_DIR) cgdb.txt] w]
+puts $channel "override help location"
+close $channel
+spawn $cgdb -nx -q
+need {\(gdb\)}
+after 300
+send "\033"
+after 100
+send ":help\r"
+need {override help location}
+quit_cgdb
+puts "PASS: explicit CGDB_DATA_DIR takes precedence"
+
+# An invalid explicit -d must not silently select the adjacent debugger.
+spawn $cgdb -d /does-not-exist/explicit-debugger -nx -q
+expect {
+    eof {}
+    timeout {error "explicit missing debugger was not honored"}
+}
+set result [wait]
+if {[lindex $result 3] == 0} {error "explicit missing debugger reported success"}
+puts "PASS: explicit -d takes precedence"
+
+cd /
+file delete -force $work

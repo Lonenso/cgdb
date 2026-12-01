@@ -36,11 +36,21 @@ Configure PYTHONHOME/GDB_DATA_DIRECTORY only as required by the GDB installation
   expect native-windows.exp /path/to/cgdb.exe /path/to/gdb.exe ./msys-stdout.exe input
   expect native-windows-ui.exp /path/to/cgdb.exe /path/to/gdb.exe ./msys-stdout.exe
   expect native-windows-startup.exp /path/to/cgdb.exe
+  expect native-windows-args.exp /path/to/cgdb.exe /path/to/gdb.exe ./msys-stdout.exe
 
 The first test checks unflushed fprintf(stdout) and cout newline output before
 exit, real next, two runs, fgets input, Ctrl-C and quit. The UI test checks the
 source dialog, space breakpoint and :quit during execution. Startup tests bound
 missing-debugger and early-child-exit cases. They do not benchmark SSH latency.
+
+The args test delays a user -iex command for 12 seconds, then checks that native
+MI still connects, a breakpoint resolves, --args preserves spaces/empty strings/
+leading dashes, and the inferior's stdout and exit are visible. This catches an
+MI connection timeout caused by attaching only after user -iex commands and
+target symbol loading.
+CGDB_TEST_STARTUP_DELAY=0 skips the delay. CGDB_TEST_STARTUP_RUN=1 additionally
+sets the breakpoint and starts the inferior using user -ex startup commands,
+checking that their ordering and initial stopped state are preserved.
 
 POSIX regression (Python 3 standard library and a C compiler):
   python3 pty-regression.py /path/to/cgdb /path/to/gdb

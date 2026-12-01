@@ -412,7 +412,13 @@ int invoke_debugger(const char *path,
     pid_t pid;
     const char *const GDB = "gdb";
     const char *const NW = "--nw";
+#ifdef HAVE_MSYS_CONSOLE_HOST
+    // Connect before loading the target's symbols. The native backend waits
+    // for this pipe during startup; symbol loading may exceed that timeout.
+    const char *const EX = "-iex";
+#else
     const char *const EX = "-ex";
+#endif
     char **local_argv;
     int i, j = 0, extra = 5;
     int malloc_size = argc + extra;

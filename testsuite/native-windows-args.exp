@@ -1,0 +1,64 @@
+# Usage: expect native-windows-args.exp CGDB GDB FIXTURE
+# By default the delayed -iex also checks that native MI connects before
+# user -iex commands and target symbol loading. Set CGDB_TEST_STARTUP_DELAY=0 to isolate
+# argument forwarding, or CGDB_TEST_STARTUP_RUN=1 to run from user -ex options.
+set timeout 18
+set cgdb [lindex $argv 0]
+set debugger [lindex $argv 1]
+set fixture [lindex $argv 2]
+set delay 12
+if {[info exists env(CGDB_TEST_STARTUP_DELAY)]} {
+    set delay $env(CGDB_TEST_STARTUP_DELAY)
+}
+set startup_run [expr {[info exists env(CGDB_TEST_STARTUP_RUN)] &&
+                      $env(CGDB_TEST_STARTUP_RUN) eq "1"}]
+
+proc need {pattern} {
+    expect {
+        -re $pattern {}
+        timeout {puts stderr "FAIL: waiting for $pattern"; exit 1}
+        eof {puts stderr "FAIL: EOF waiting for $pattern"; exit 1}
+    }
+}
+proc need_text {text} {
+    set pattern ""
+    foreach ch [split $text ""] {
+        append pattern $ch {(?:\x1b\[[0-?]*[ -/]*[@-~]|\r|\n)*}
+    }
+    need $pattern
+}
+
+set command [list $cgdb -d $debugger -nx -q -iex "python import time; time.sleep($delay)"]
+if {$startup_run} {
+    lappend command -ex "break main" -ex run
+}
+lappend command --args $fixture output "two words" "" --dash
+set started [clock milliseconds]
+spawn {*}$command
+if {$startup_run} {
+    need_text {hit Breakpoint}
+} else {
+    need {\(gdb\)}
+    send "break main\r"
+    need_text {Breakpoint 1 at}
+    send "run\r"
+    need_text {hit Breakpoint}
+}
+puts "PASS: startup and breakpoint reached after [expr {[clock milliseconds]-$started}] ms"
+send -- {python a=[gdb.parse_and_eval('argv[%d]'%i).string() for i in range(1,5)]; assert int(gdb.parse_and_eval('argc'))==5; assert a==['output','two words','','--dash'],a; print('CGDB_'+'ARGS_OK')}
+send "\r"
+need_text CGDB_ARGS_OK
+send "continue\r"
+need_text FPRINTF_101
+need_text CPP_202
+need_text {exited normally}
+send "print 6*7\r"
+need_text {= 42}
+send "quit\r"
+expect {
+    eof {}
+    timeout {puts stderr "FAIL: CGDB did not exit"; exit 1}
+}
+set result [wait]
+if {[lindex $result 3] != 0} {puts stderr "FAIL: CGDB exit $result"; exit 1}
+puts "PASS: --args preserves spaces, empty arguments and leading dashes; output and exit"
